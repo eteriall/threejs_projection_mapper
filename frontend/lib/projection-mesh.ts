@@ -211,6 +211,40 @@ export function buildProjectionVolumeGeometry(
     );
   }
 
+  // Sample the image interior along the beam, not just its black border.
+  // Crossing horizontal and vertical sheets keeps centered content visible
+  // from either side while retaining the sampled receiver endpoints.
+  for (let row = 1; row < rows - 1; row += 1) {
+    const v = 1 - row / (rows - 1);
+    for (let column = 0; column < columns - 1; column += 1) {
+      const left = row * columns + column;
+      const right = left + 1;
+      const u0 = column / (columns - 1);
+      const u1 = (column + 1) / (columns - 1);
+      addQuad(
+        [nearPoints[left], 0, u0, v],
+        [farPoints[left], 1, u0, v],
+        [farPoints[right], 1, u1, v],
+        [nearPoints[right], 0, u1, v],
+      );
+    }
+  }
+  for (let column = 1; column < columns - 1; column += 1) {
+    const u = column / (columns - 1);
+    for (let row = 0; row < rows - 1; row += 1) {
+      const top = row * columns + column;
+      const bottom = top + columns;
+      const v0 = 1 - row / (rows - 1);
+      const v1 = 1 - (row + 1) / (rows - 1);
+      addQuad(
+        [nearPoints[top], 0, u, v0],
+        [farPoints[top], 1, u, v0],
+        [farPoints[bottom], 1, u, v1],
+        [nearPoints[bottom], 0, u, v1],
+      );
+    }
+  }
+
   const geometry = new THREE.BufferGeometry();
   geometry.setAttribute(
     "position",

@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Live projector</title>
+<style>
+*{box-sizing:border-box}html,body{margin:0;width:100%;height:100%;background:#000;color:#fff;font:16px system-ui}
+img{display:block;width:100%;height:100%;object-fit:contain}nav{display:flex;min-height:100%;align-items:center;justify-content:center;gap:24px;flex-wrap:wrap}
+a,button{color:#fff;border:1px solid #555;background:#111;border-radius:12px;padding:20px;text-decoration:none}
+button{position:fixed;right:16px;bottom:16px;opacity:0;transition:opacity .2s;cursor:pointer}body:hover button,button:focus{opacity:1}
+</style>
+<body>
+<script>
+const output=__OUTPUT__;
+if(output===0){
+ document.title='TouchDesigner · Live outputs';
+ const nav=document.createElement('nav');
+ for(let i=1;i<=3;i++){const a=document.createElement('a');a.href='/projector/'+i;a.textContent='Projector '+i;nav.append(a)}
+ document.body.append(nav);
+}else{
+ document.title='Projector '+output+' · Live';
+ const image=document.createElement('img');image.alt='Live projector '+output;
+ const connect=()=>{image.src='/stream/'+output+'.mjpg?t='+Date.now()};
+ image.onerror=()=>setTimeout(connect,1500);connect();document.body.append(image);
+ const button=document.createElement('button');button.textContent='Fullscreen';
+ button.onclick=()=>document.documentElement.requestFullscreen();document.body.append(button);
+}
+</script>
+</body>
+</html>

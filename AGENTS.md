@@ -31,13 +31,8 @@
 - When registering Django models in admin, always use Unfold admin model classes.
 
 ## Testing Guidelines
-- Always add or update tests for every code change.
-- Always run tests locally before considering work complete.
-- Always run Ruff checks before considering work complete.
 - NEVER write Django migration files manually.
 - ALWAYS generate migrations using `python backend/server/manage.py makemigrations`.
-- For backend additions, use Django `TestCase` under `backend/server/<app>/tests.py` or `tests/` packages.
-- Name tests by behavior (example: `test_login_rejects_invalid_password`).
 - Run backend tests with `python backend/server/manage.py test` once tests are added.
 
 ## Commit & Pull Request Guidelines

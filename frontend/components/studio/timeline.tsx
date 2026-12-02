@@ -545,7 +545,7 @@ function TimelineClipBlock({
         )
       : [];
 
-  function beginDrag(event: React.PointerEvent<HTMLButtonElement>) {
+  function beginDrag(event: React.PointerEvent<HTMLDivElement>) {
     event.preventDefault();
     event.stopPropagation();
     selectClip(clip.id);
@@ -648,20 +648,27 @@ function TimelineClipBlock({
   }
 
   return (
-    <button
+    <div
       data-timeline-clip
       className={cn(
         "group absolute top-1 flex h-8 cursor-grab items-center overflow-hidden rounded-md border bg-primary/20 px-2 text-left text-xs shadow-sm active:cursor-grabbing",
         selectedClipId === clip.id && "ring-2 ring-ring",
       )}
       onClick={() => selectClip(clip.id)}
+      onKeyDown={(event) => {
+        if (event.target === event.currentTarget && ["Enter", " "].includes(event.key)) {
+          event.preventDefault();
+          selectClip(clip.id);
+        }
+      }}
       onPointerDown={beginDrag}
       style={{
         left: start * pixelsPerSecond,
         width: Math.max(duration * pixelsPerSecond, 28),
       }}
       title={`${mediaName} · ${clip.duration.toFixed(1)}s`}
-      type="button"
+      role="button"
+      tabIndex={0}
     >
       {loopBoundaries.map((boundary, index) => (
         <span
@@ -687,8 +694,11 @@ function TimelineClipBlock({
       />
       <span className="truncate font-medium">{mediaName}</span>
       {selectedClipId === clip.id ? (
-        <span className="ml-auto hidden gap-1 bg-card/80 pl-1 group-hover:flex">
-          <span
+        <span className="ml-auto hidden gap-1 bg-card/80 pl-1 group-hover:flex group-focus-within:flex"
+          onPointerDown={(event) => event.stopPropagation()}
+          onKeyDown={(event) => event.stopPropagation()}
+        >
+          <button
             aria-label="Duplicate clip"
             onClick={(event) => {
               event.stopPropagation();
@@ -705,22 +715,20 @@ function TimelineClipBlock({
                 fade_out: clip.fadeOut,
               });
             }}
-            role="button"
-            tabIndex={0}
+            type="button"
           >
             <CopyIcon />
-          </span>
-          <span
+          </button>
+          <button
             aria-label="Delete clip"
             onClick={(event) => {
               event.stopPropagation();
               void removeClip(clip.id);
             }}
-            role="button"
-            tabIndex={0}
+            type="button"
           >
             <Trash2Icon />
-          </span>
+          </button>
         </span>
       ) : null}
       <span
@@ -733,7 +741,7 @@ function TimelineClipBlock({
         role="slider"
         tabIndex={0}
       />
-    </button>
+    </div>
   );
 }
 

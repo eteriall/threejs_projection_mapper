@@ -2,7 +2,7 @@
 
 import { create } from "zustand";
 
-import { apiRequest } from "@/lib/api";
+import { ApiError, apiRequest } from "@/lib/api";
 import { valuesBeforePatch } from "@/lib/history";
 import {
   MutationCoordinator,
@@ -601,9 +601,18 @@ export const useStudioStore = create<StudioState>((set, get) => ({
     }
   },
   removeClip: async (id) => {
-    await apiRequest<void>(`/clips/${id}`, { method: "DELETE" });
+    const mutationKey = `clip:${id}`;
+    const mutationVersion = beginMutation(mutationKey, set);
+    try {
+      await apiRequest<void>(`/clips/${id}`, { method: "DELETE" });
+    } catch (error) {
+      if (!(error instanceof ApiError && error.status === 404)) {
+        finishMutation(mutationKey, mutationVersion, false, set);
+        return;
+      }
+    }
     const workspace = get().workspace;
-    if (workspace) {
+    if (workspace && isCurrentMutation(mutationKey, mutationVersion)) {
       set({
         workspace: {
           ...workspace,
@@ -612,9 +621,12 @@ export const useStudioStore = create<StudioState>((set, get) => ({
             clips: track.clips.filter((clip) => clip.id !== id),
           })),
         },
-        selectedClipId: null,
+        selectedClipId: get().selectedClipId === id ? null : get().selectedClipId,
+        undoStack: get().undoStack.filter((entry) => entry.kind !== "clip" || entry.id !== id),
+        redoStack: get().redoStack.filter((entry) => entry.kind !== "clip" || entry.id !== id),
       });
     }
+    finishMutation(mutationKey, mutationVersion, true, set);
   },
   addMedia: (media) => {
     const workspace = get().workspace;

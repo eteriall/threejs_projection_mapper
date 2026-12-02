@@ -1,10 +1,11 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-import { apiRequest } from "@/lib/api";
+import { ApiError, apiRequest } from "@/lib/api";
 import { useStudioStore } from "@/lib/studio-store";
 import type { SceneObject, Workspace } from "@/lib/types";
 
-vi.mock("@/lib/api", () => ({
+vi.mock("@/lib/api", async (importOriginal) => ({
+  ...await importOriginal<typeof import("@/lib/api")>(),
   apiRequest: vi.fn(),
 }));
 
@@ -46,6 +47,8 @@ const workspace: Workspace = {
 };
 
 describe("studio store history", () => {
+  const clip = { id: 80, trackId: 40, mediaAssetId: 10, start: 0, duration: 10, inPoint: 0, playbackRate: 1, loop: true, opacity: 1, fadeIn: 0, fadeOut: 0 };
+  const clipWorkspace = { ...workspace, tracks: [{ id: 40, projectId: "project", projectorId: 7, name: "Video", order: 0, opacity: 1, blendMode: "normal" as const, clips: [clip] }] };
   beforeEach(() => {
     vi.clearAllMocks();
     useStudioStore.getState().setWorkspace(workspace);
@@ -53,6 +56,37 @@ describe("studio store history", () => {
       const patch = JSON.parse(String(options?.body)) as Partial<SceneObject>;
       return { ...sceneObject, ...patch };
     });
+  });
+
+  it("removes a stale clip locally when the server already deleted it", async () => {
+    useStudioStore.getState().setWorkspace(clipWorkspace);
+    useStudioStore.getState().selectClip(clip.id);
+    vi.mocked(apiRequest).mockRejectedValueOnce(new ApiError("Not found", 404));
+    await useStudioStore.getState().removeClip(clip.id);
+    expect(useStudioStore.getState().workspace?.tracks[0].clips).toEqual([]);
+    expect(useStudioStore.getState().selectedClipId).toBeNull();
+    expect(useStudioStore.getState().saveState).toBe("saved");
+  });
+
+  it("does not resurrect a deleted clip when an earlier drag request fails", async () => {
+    useStudioStore.getState().setWorkspace(clipWorkspace);
+    let rejectDrag: (error: Error) => void = () => undefined;
+    vi.mocked(apiRequest).mockImplementationOnce(() => new Promise((_resolve, reject) => { rejectDrag = reject; }));
+    const dragging = useStudioStore.getState().patchClip(clip.id, { start: 2 });
+    vi.mocked(apiRequest).mockResolvedValueOnce(undefined);
+    await useStudioStore.getState().removeClip(clip.id);
+    rejectDrag(new ApiError("Already deleted", 404));
+    await dragging;
+    expect(useStudioStore.getState().workspace?.tracks[0].clips).toEqual([]);
+    expect(useStudioStore.getState().saveState).toBe("saved");
+  });
+
+  it("preserves the clip and reports save failure for a genuine delete error", async () => {
+    useStudioStore.getState().setWorkspace(clipWorkspace);
+    vi.mocked(apiRequest).mockRejectedValueOnce(new ApiError("Server error", 500));
+    await useStudioStore.getState().removeClip(clip.id);
+    expect(useStudioStore.getState().workspace?.tracks[0].clips).toEqual([clip]);
+    expect(useStudioStore.getState().saveState).toBe("error");
   });
 
   it("persists undo and redo for scene object edits", async () => {

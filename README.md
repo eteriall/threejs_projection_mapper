@@ -75,6 +75,17 @@ Ports can be changed, for example:
 ./run_local.sh --frontend-port 3002 --backend-port 8002 --postgres-port 5434
 ```
 
+For the local TouchDesigner workflow, first open the TouchDesigner project and
+enable its NDI outputs, then run:
+
+```bash
+./run_touchdesigner_local.sh
+```
+
+This starts PostgreSQL on `5437`, Django on `8004`, Next.js on `3004`, and the
+local NDI-to-WebRTC bridge on `9985`, projector pages on `9986`, and presenter on `9987`. Stop the host processes with `Ctrl-C`;
+the Postgres container remains available for the next run.
+
 ## Development checks
 
 ```bash

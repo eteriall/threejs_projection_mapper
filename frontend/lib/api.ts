@@ -1,5 +1,13 @@
 import type { Workspace } from "@/lib/types";
 
+export class ApiError extends Error {
+  /** Retains the response status so callers can handle expected HTTP failures. */
+  constructor(message: string, public readonly status: number) {
+    super(message);
+    this.name = "ApiError";
+  }
+}
+
 export async function apiRequest<T>(
   path: string,
   options: RequestInit = {},
@@ -21,7 +29,7 @@ export async function apiRequest<T>(
     } catch {
       // The status text remains the most useful available error.
     }
-    throw new Error(detail);
+    throw new ApiError(detail, response.status);
   }
   if (response.status === 204) {
     return undefined as T;

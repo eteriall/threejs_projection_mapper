@@ -62,6 +62,7 @@ import {
   SaveBadge,
 } from "@/components/studio/editor-status";
 import { Inspector } from "@/components/studio/inspector";
+import { LiveInputBadge } from "@/components/studio/live-input";
 import { ProjectorTimeline } from "@/components/studio/timeline";
 import { loadWorkspace } from "@/lib/api";
 import { historyDirection } from "@/lib/history";
@@ -82,6 +83,8 @@ export function StudioEditor({ projectId }: { projectId: string }) {
   const [leftSidebarOpen, setLeftSidebarOpen] = useState(true);
   const [loading, setLoading] = useState(true);
   const [viewportFps, setViewportFps] = useState(0);
+  const [firstPerson, setFirstPerson] = useState(false);
+  const [cameraTransition, setCameraTransition] = useState(false);
   const [rightSidebarOpen, setRightSidebarOpen] = useState(true);
   const [showGrid, setShowGrid] = useState(true);
   const [showLightBounds, setShowLightBounds] = useState(false);
@@ -116,6 +119,30 @@ export function StudioEditor({ projectId }: { projectId: string }) {
       state.saveState !== "saving",
   );
   const currentTimeRef = useRef(currentTime);
+
+  useEffect(() => {
+    let deleting = false;
+    /** Deletes the selected stage object without intercepting text editing. */
+    const handleDeleteShortcut = (event: KeyboardEvent) => {
+      if (activeTab !== "stage" || event.key !== "Backspace" || event.defaultPrevented ||
+          event.repeat || event.isComposing || event.ctrlKey || event.metaKey || event.altKey) return;
+      const target = event.target;
+      if (target instanceof HTMLElement && (
+        target.isContentEditable || target.closest("input, textarea, select, [role='textbox'], [role='dialog'], [role='alertdialog']")
+      )) return;
+      const state = useStudioStore.getState();
+      const id = state.selectedObjectId;
+      if (id === null || !state.workspace?.sceneObjects.some((object) => object.id === id)) return;
+      event.preventDefault();
+      if (deleting) return;
+      deleting = true;
+      void state.removeSceneObject(id)
+        .catch(() => toast.error("Could not delete the selected stage item."))
+        .finally(() => { deleting = false; });
+    };
+    window.addEventListener("keydown", handleDeleteShortcut);
+    return () => window.removeEventListener("keydown", handleDeleteShortcut);
+  }, [activeTab]);
 
   useEffect(() => {
     currentTimeRef.current = currentTime;
@@ -313,6 +340,7 @@ export function StudioEditor({ projectId }: { projectId: string }) {
             </TooltipTrigger>
             <TooltipContent>Redo · ⌘Y / ⌘⇧Z</TooltipContent>
           </Tooltip>
+          {workspace.sceneObjects.some((item) => item.properties.liveStreamUrl) ? <LiveInputBadge urls={[...new Set(workspace.sceneObjects.filter((item) => item.properties.liveStreamUrl).map((item) => String(item.properties.liveStreamUrl)))]} /> : null}
           <SaveBadge state={saveState} />
         </div>
       </header>
@@ -337,6 +365,8 @@ export function StudioEditor({ projectId }: { projectId: string }) {
                 <ResizablePanel minSize="100px">
                   <section className="relative h-full min-h-0 overflow-hidden bg-black">
                 <StageCanvas
+                  cameraTransition={cameraTransition && cameras.length >= 2}
+                  firstPerson={firstPerson && activeCameraId === null}
                   onFpsChange={setViewportFps}
                   showGrid={showGrid}
                   showLightBounds={showLightBounds}
@@ -357,15 +387,19 @@ export function StudioEditor({ projectId }: { projectId: string }) {
                   <Select
                     items={[
                       { label: "Free camera", value: "free" },
+                      { label: "First person", value: "first-person" },
+                      ...(cameras.length >= 2 ? [{ label: "Transition · 1 ↔ 2", value: "transition" }] : []),
                       ...cameras.map((camera) => ({
                         label: camera.name,
                         value: String(camera.id),
                       })),
                     ]}
-                    onValueChange={(value) =>
-                      setActiveCamera(value === "free" ? null : Number(value))
-                    }
-                    value={activeCameraId === null ? "free" : String(activeCameraId)}
+                    onValueChange={(value) => {
+                      setCameraTransition(value === "transition");
+                      setFirstPerson(value === "first-person");
+                      setActiveCamera(value === "free" || value === "first-person" || value === "transition" ? null : Number(value));
+                    }}
+                    value={cameraTransition && cameras.length >= 2 ? "transition" : activeCameraId === null ? (firstPerson ? "first-person" : "free") : String(activeCameraId)}
                   >
                     <SelectTrigger className="w-44">
                       <SelectValue placeholder="Viewport camera" />
@@ -373,6 +407,8 @@ export function StudioEditor({ projectId }: { projectId: string }) {
                     <SelectContent>
                       <SelectGroup>
                         <SelectItem value="free">Free camera</SelectItem>
+                        <SelectItem value="first-person">First person</SelectItem>
+                        {cameras.length >= 2 ? <SelectItem value="transition">Transition · 1 ↔ 2</SelectItem> : null}
                         {cameras.map((camera) => (
                           <SelectItem key={camera.id} value={String(camera.id)}>
                             {camera.name}
@@ -382,6 +418,12 @@ export function StudioEditor({ projectId }: { projectId: string }) {
                     </SelectContent>
                   </Select>
                   <Badge variant="secondary">Live POV</Badge>
+                  {cameraTransition && cameras.length >= 2 ? (
+                    <span className="text-xs text-muted-foreground">30s each way · ease in/out · loop</span>
+                  ) : null}
+                  {firstPerson && activeCameraId === null ? (
+                    <span className="text-xs text-muted-foreground">Click scene to look · Esc to release</span>
+                  ) : null}
                   <ToggleGroup
                     aria-label="Object transform mode"
                     onValueChange={(value) => {

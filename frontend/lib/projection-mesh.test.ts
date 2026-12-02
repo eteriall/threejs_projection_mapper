@@ -50,6 +50,37 @@ describe("projected surface mesh", () => {
     expect(geometry.getAttribute("position").count).toBe(0);
   });
 
+  it("renders centered white content inside the beam before its end face", () => {
+    const nearPoints: THREE.Vector3[] = [];
+    for (let row = 0; row < 5; row += 1) {
+      for (let column = 0; column < 5; column += 1) {
+        nearPoints.push(new THREE.Vector3(column / 2 - 1, 1 - row / 2, -1));
+      }
+    }
+    const geometry = buildProjectionVolumeGeometry(
+      nearPoints,
+      nearPoints.map((point) => point.clone().multiplyScalar(5)),
+      5,
+      5,
+    );
+    const uv = geometry.getAttribute("beamUv");
+    const progress = geometry.getAttribute("beamProgress");
+    let illuminatedInteriorTriangles = 0;
+    for (let index = 0; index < uv.count; index += 3) {
+      const u = (uv.getX(index) + uv.getX(index + 1) + uv.getX(index + 2)) / 3;
+      const v = (uv.getY(index) + uv.getY(index + 1) + uv.getY(index + 2)) / 3;
+      const distance = (
+        progress.getX(index) + progress.getX(index + 1) + progress.getX(index + 2)
+      ) / 3;
+      // A white center on black must contribute before the fully faded end.
+      if (u > 0.25 && u < 0.75 && v > 0.25 && v < 0.75 && distance < 1) {
+        illuminatedInteriorTriangles += 1;
+      }
+    }
+    expect(illuminatedInteriorTriangles).toBeGreaterThan(0);
+    geometry.dispose();
+  });
+
   it("builds a closed-sided volume ending at sampled hit points", () => {
     const nearPoints = [
       new THREE.Vector3(-1, 1, -1),

@@ -25,6 +25,15 @@ DB_PORT_OVERRIDDEN=0
 
 while [ "$#" -gt 0 ]; do
   case "$1" in
+    --*-port=*)
+      option_name="${1%%=*}"
+      option_name="${option_name#--}"
+      env_name="$(printf '%s' "$option_name" | tr '[:lower:]-' '[:upper:]_')"
+      PORT_OVERRIDES+=("${env_name}=${1#*=}")
+      if [ "$env_name" = "POSTGRES_PORT" ]; then POSTGRES_PORT_OVERRIDDEN=1; fi
+      if [ "$env_name" = "DB_PORT" ]; then DB_PORT_OVERRIDDEN=1; fi
+      shift
+      ;;
     --*-port)
       if [ "$#" -lt 2 ]; then
         echo "$1 requires a value" >&2
@@ -53,6 +62,36 @@ while [ "$#" -gt 0 ]; do
   esac
 done
 
+PORT_GROUP=(BACKEND_PORT FRONTEND_PORT POSTGRES_PORT)
+
+port_is_busy() {
+  lsof -nP -tiTCP:"$1" -sTCP:LISTEN >/dev/null 2>&1
+}
+
+shift_port_group() {
+  local offset=0 free name base candidate used
+  while :; do
+    free=1 used=""
+    for name in "${PORT_GROUP[@]}"; do
+      base="${!name}"; candidate=$((base + offset))
+      case " $used " in *" $candidate "*) free=0 ;; esac
+      used="$used $candidate"
+      if port_is_busy "$candidate"; then free=0; fi
+    done
+    [ "$free" -eq 1 ] && break
+    offset=$((offset + 1))
+    for name in "${PORT_GROUP[@]}"; do
+      base="${!name}"
+      [ "$((base + offset))" -le 65535 ] || { echo "Could not find a free coordinated port group." >&2; exit 1; }
+    done
+  done
+  for name in "${PORT_GROUP[@]}"; do
+    base="${!name}"; printf -v "$name" '%s' "$((base + offset))"; export "$name"
+  done
+  if [ -n "${POSTGRES_PORT:-}" ]; then export DB_PORT="$POSTGRES_PORT"; fi
+  [ "$offset" -eq 0 ] || echo "Ports occupied; shifted BACKEND_PORT, FRONTEND_PORT, POSTGRES_PORT by +$offset."
+}
+
 if [ ! -f .env ]; then
   echo ".env not found. Create it from .env.example first." >&2
   exit 1
@@ -70,6 +109,7 @@ if [ "$POSTGRES_PORT_OVERRIDDEN" -eq 1 ] && [ "$DB_PORT_OVERRIDDEN" -eq 0 ]; the
   export DB_PORT="$POSTGRES_PORT"
 fi
 
+shift_port_group
 : "${POSTGRES_DB:?POSTGRES_DB must be set}"
 : "${POSTGRES_USER:?POSTGRES_USER must be set}"
 : "${POSTGRES_PASSWORD:?POSTGRES_PASSWORD must be set}"

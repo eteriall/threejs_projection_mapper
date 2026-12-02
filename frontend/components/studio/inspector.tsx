@@ -19,6 +19,7 @@ import {
   VectorFields,
 } from "@/components/studio/inspector-fields";
 import { MediaScrubPreview } from "@/components/studio/media-scrub-preview";
+import { LiveInput } from "@/components/studio/live-input";
 import {
   Field,
   FieldGroup,
@@ -338,6 +339,15 @@ export function Inspector() {
           <div className="flex flex-col gap-3">
             <h3 className="text-sm font-medium">Projector optics</h3>
             <FieldGroup>
+              <LiveInput
+                url={String(sceneObject.properties.liveStreamUrl ?? "")}
+                enabled={Boolean(sceneObject.properties.liveStreamUrl)}
+                onChange={(liveStreamUrl) =>
+                  void patchSceneObject(sceneObject.id, {
+                    properties: { ...sceneObject.properties, liveStreamUrl },
+                  })
+                }
+              />
               <NumericField
                 label="Projection width at 10m"
                 min={0.1}

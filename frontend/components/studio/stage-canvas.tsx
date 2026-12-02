@@ -27,6 +27,9 @@ import { LineSegments2 } from "three/examples/jsm/lines/LineSegments2.js";
 import { LineSegmentsGeometry } from "three/examples/jsm/lines/LineSegmentsGeometry.js";
 
 import { FrameRateMonitor } from "@/components/studio/stage/frame-rate-monitor";
+import { StageFrameBudget } from "@/components/studio/stage/frame-budget";
+import { LiveProjectionContent } from "@/components/studio/live-projection-content";
+import { cameraTransitionProgress } from "@/lib/camera-transition";
 import { resolveLightSettings } from "@/lib/lights";
 import {
   expiredInactiveResourceIds,
@@ -537,6 +540,13 @@ function ProjectorFixture({
           verticalFov={fov.vertical}
         />
       ) : null}
+      {sceneObject.properties.liveStreamUrl ? (
+        <LiveProjectionContent
+          aspect={aspect}
+          onTexture={setTexture}
+          url={String(sceneObject.properties.liveStreamUrl)}
+        />
+      ) : (
       <ProjectionContent
         aspect={aspect}
         media={media}
@@ -544,6 +554,7 @@ function ProjectorFixture({
         projectorId={sceneObject.id}
         tracks={tracks}
       />
+      )}
       {showVolumetricLight ? (
         <ProjectorVolume
           aspect={aspect}
@@ -1244,6 +1255,15 @@ function SceneNode({
   blackout: boolean;
 }) {
   const [group, setGroup] = useState<THREE.Group | null>(null);
+  const { gl } = useThree();
+  const invalidateShadows = useCallback(() => {
+    // eslint-disable-next-line react-hooks/immutability -- Three.js owns this mutable renderer, outside React state.
+    gl.shadowMap.needsUpdate = true;
+  }, [gl]);
+  useLayoutEffect(() => {
+    invalidateShadows();
+    return invalidateShadows;
+  }, [invalidateShadows, sceneObject, model, equipment, blackout]);
   const transformRef = useRef<ComponentRef<typeof TransformControls>>(null);
   const setGroupRef = useCallback((value: THREE.Group | null) => {
     setGroup(value);
@@ -1339,6 +1359,7 @@ function SceneNode({
         <TransformControls
           mode={transformMode}
           object={group}
+          onObjectChange={invalidateShadows}
           onMouseUp={saveTransform}
           ref={transformRef}
           size={0.7}
@@ -1374,7 +1395,10 @@ function StageObjects({
   showVolumetricLight: boolean;
   tracks: TimelineTrack[];
 }) {
-  return sceneObjects.map((sceneObject) => (
+  const activeCameraId = useStudioStore((state) => state.activeCameraId);
+  // The active camera's body, lens, and transform gizmo obstruct its own POV.
+  // Keep its optical camera mounted separately in ActiveStageCamera.
+  return sceneObjects.filter((sceneObject) => sceneObject.id !== activeCameraId).map((sceneObject) => (
     <SceneNode
       blackout={blackout}
       equipment={equipment.find(
@@ -1434,11 +1458,197 @@ function ActiveStageCamera({
   );
 }
 
-function PersistentFreeCamera() {
+/** Animates a real camera between saved poses with eased, looping travel. */
+function TransitionStageCamera({ endpoints, equipment }: { endpoints: SceneObject[]; equipment: EquipmentTemplate[] }) {
+  const cameraRef = useRef<THREE.PerspectiveCamera>(null);
+  const elapsed = useRef(0);
+  const poses = useMemo(() => endpoints.map((object) => {
+    const template = equipment.find((item) => item.id === object.equipmentTemplateId)!;
+    return {
+      position: new THREE.Vector3(object.position.x, object.position.y, object.position.z),
+      quaternion: new THREE.Quaternion().setFromEuler(new THREE.Euler(object.rotation.x, object.rotation.y, object.rotation.z)),
+      fov: cameraVerticalFov(Number(template.specs.sensorWidth), Number(object.properties.focalLength ?? template.specs.focalLength), 16 / 9),
+    };
+  }), [endpoints, equipment]);
+  useFrame((_, delta) => {
+    const camera = cameraRef.current;
+    if (!camera) return;
+    elapsed.current += Math.min(delta, 0.1);
+    const blend = cameraTransitionProgress(elapsed.current);
+    camera.position.lerpVectors(poses[0].position, poses[1].position, blend);
+    camera.quaternion.slerpQuaternions(poses[0].quaternion, poses[1].quaternion, blend);
+    camera.fov = THREE.MathUtils.lerp(poses[0].fov, poses[1].fov, blend);
+    camera.updateProjectionMatrix();
+  });
+  return <PerspectiveCamera ref={cameraRef} makeDefault near={STAGE_CAMERA_NEAR} far={STAGE_CAMERA_FAR} position={poses[0].position} quaternion={poses[0].quaternion} fov={poses[0].fov} />;
+}
+
+function PersistentFreeCamera({ firstPerson }: { firstPerson: boolean }) {
+  const { gl } = useThree();
   const controlsRef = useRef<ComponentRef<typeof CameraControls>>(null);
+  const pressedKeys = useRef(new Set<string>());
+  const movementRef = useRef({
+    forward: new THREE.Vector3(),
+    right: new THREE.Vector3(),
+    delta: new THREE.Vector3(),
+    target: new THREE.Vector3(),
+  });
   const project = useStudioStore((state) => state.workspace?.project);
   const activeCameraId = useStudioStore((state) => state.activeCameraId);
   const patchProject = useStudioStore((state) => state.patchProject);
+
+  /** Persists the current free camera position and viewing target. */
+  const saveCamera = useCallback(() => {
+    const controls = controlsRef.current;
+    if (!controls || activeCameraId !== null) return;
+    const position = controls.getPosition(new THREE.Vector3());
+    const target = controls.getTarget(new THREE.Vector3());
+    void patchProject({
+      freeCameraPosition: { x: position.x, y: position.y, z: position.z },
+      freeCameraTarget: { x: target.x, y: target.y, z: target.z },
+    });
+  }, [activeCameraId, patchProject]);
+
+  useEffect(() => {
+    if (activeCameraId !== null) return;
+    const canvas = gl.domElement;
+    const target = new THREE.Vector3();
+    const position = new THREE.Vector3();
+    const direction = new THREE.Vector3();
+    let saveTimer: ReturnType<typeof setTimeout> | undefined;
+    // Clear lens zoom left behind by the library's Ctrl-wheel/pinch action.
+    void controlsRef.current?.zoomTo(1, false);
+    /** Moves the viewpoint along its viewing axis without changing the lens. */
+    const wheel = (event: WheelEvent) => {
+      const controls = controlsRef.current;
+      if (!controls) return;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      const unit = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? canvas.clientHeight : 1;
+      const distance = THREE.MathUtils.clamp(-event.deltaY * unit * 0.01, -2, 2);
+      controls.getPosition(position);
+      controls.getTarget(target);
+      direction.subVectors(target, position).normalize();
+      target.addScaledVector(direction, distance);
+      void controls.moveTo(target.x, target.y, target.z, false);
+      clearTimeout(saveTimer);
+      saveTimer = setTimeout(saveCamera, 200);
+    };
+    canvas.addEventListener("wheel", wheel, { capture: true, passive: false });
+    return () => {
+      canvas.removeEventListener("wheel", wheel, true);
+      clearTimeout(saveTimer);
+    };
+  }, [activeCameraId, gl, saveCamera]);
+
+  useEffect(() => {
+    if (!firstPerson || activeCameraId !== null) return;
+    const canvas = gl.domElement;
+    const angles = new THREE.Euler(0, 0, 0, "YXZ");
+    const position = new THREE.Vector3();
+    const direction = new THREE.Vector3();
+    let wasLocked = false;
+    /** Captures the pointer when entering the first-person viewport. */
+    const capture = (event: PointerEvent) => {
+      if (event.button !== 0) return;
+      event.stopImmediatePropagation();
+      void canvas.requestPointerLock()?.catch(() => undefined);
+    };
+    /** Rotates the viewing direction around the camera's fixed position. */
+    const look = (event: MouseEvent) => {
+      const controls = controlsRef.current;
+      if (document.pointerLockElement !== canvas || !controls) return;
+      controls.getPosition(position);
+      controls.getTarget(direction).sub(position);
+      const distance = Math.max(direction.length(), 0.1);
+      direction.normalize();
+      angles.y = Math.atan2(-direction.x, -direction.z) - event.movementX * 0.002;
+      angles.x = THREE.MathUtils.clamp(Math.asin(direction.y) - event.movementY * 0.002, -Math.PI / 2 + 0.01, Math.PI / 2 - 0.01);
+      direction.set(0, 0, -1).applyEuler(angles).multiplyScalar(distance).add(position);
+      void controls.setLookAt(position.x, position.y, position.z, direction.x, direction.y, direction.z, false);
+    };
+    /** Saves mouse-look changes and clears movement when the pointer is released. */
+    const lockChanged = () => {
+      const locked = document.pointerLockElement === canvas;
+      if (wasLocked && !locked) {
+        pressedKeys.current.clear();
+        saveCamera();
+      }
+      wasLocked = locked;
+    };
+    canvas.addEventListener("pointerdown", capture, true);
+    document.addEventListener("mousemove", look);
+    document.addEventListener("pointerlockchange", lockChanged);
+    return () => {
+      canvas.removeEventListener("pointerdown", capture, true);
+      document.removeEventListener("mousemove", look);
+      document.removeEventListener("pointerlockchange", lockChanged);
+      if (document.pointerLockElement === canvas) {
+        document.exitPointerLock();
+        saveCamera();
+      }
+    };
+  }, [activeCameraId, firstPerson, gl, saveCamera]);
+
+  useEffect(() => {
+    if (activeCameraId !== null) return;
+    const keys = pressedKeys.current;
+    /** Stops keyboard movement and saves its final position. */
+    const stop = () => {
+      if (!keys.size) return;
+      keys.clear();
+      saveCamera();
+    };
+    /** Tracks movement keys without intercepting text entry or shortcuts. */
+    const keyDown = (event: KeyboardEvent) => {
+      if (firstPerson && document.pointerLockElement !== gl.domElement) return;
+      const target = event.target;
+      if (
+        event.ctrlKey || event.metaKey || event.altKey || event.isComposing ||
+        (target instanceof HTMLElement && (
+          target.isContentEditable || target.closest("input, textarea, select, [role='textbox']")
+        ))
+      ) {
+        stop();
+        return;
+      }
+      if (!["KeyW", "KeyA", "KeyS", "KeyD", "KeyQ", "KeyE"].includes(event.code)) return;
+      event.preventDefault();
+      keys.add(event.code);
+    };
+    /** Releases a movement key and saves when movement finishes. */
+    const keyUp = (event: KeyboardEvent) => {
+      if (keys.delete(event.code) && !keys.size) saveCamera();
+    };
+    window.addEventListener("keydown", keyDown);
+    window.addEventListener("keyup", keyUp);
+    window.addEventListener("blur", stop);
+    window.addEventListener("focusin", stop);
+    document.addEventListener("visibilitychange", stop);
+    return () => {
+      keys.clear();
+      window.removeEventListener("keydown", keyDown);
+      window.removeEventListener("keyup", keyUp);
+      window.removeEventListener("blur", stop);
+      window.removeEventListener("focusin", stop);
+      document.removeEventListener("visibilitychange", stop);
+    };
+  }, [activeCameraId, firstPerson, gl, saveCamera]);
+
+  useFrame((_, deltaTime) => {
+    const movement = movementRef.current;
+    const controls = controlsRef.current;
+    const keys = pressedKeys.current;
+    if (!controls || (!controls.enabled && !firstPerson) || activeCameraId !== null || !keys.size) return;
+    controls.camera.getWorldDirection(movement.forward);
+    movement.right.setFromMatrixColumn(controls.camera.matrixWorld, 0).normalize();
+    movement.delta.copy(movement.forward).multiplyScalar(Number(keys.has("KeyW")) - Number(keys.has("KeyS")));
+    movement.delta.addScaledVector(movement.right, Number(keys.has("KeyD")) - Number(keys.has("KeyA")));
+    movement.delta.y += Number(keys.has("KeyE")) - Number(keys.has("KeyQ"));
+    movement.delta.normalize().multiplyScalar(4 * Math.min(deltaTime, 0.05));
+    controls.getTarget(movement.target).add(movement.delta);
+    void controls.moveTo(movement.target.x, movement.target.y, movement.target.z, false);
+  });
 
   useEffect(() => {
     const controls = controlsRef.current;
@@ -1469,30 +1679,17 @@ function PersistentFreeCamera() {
   return (
     <CameraControls
       dollySpeed={STAGE_CAMERA_DOLLY_SPEED}
-      enabled={activeCameraId === null}
+      enabled={activeCameraId === null && !firstPerson}
       makeDefault
-      onEnd={() => {
-        const controls = controlsRef.current;
-        if (!controls || !project || activeCameraId !== null) {
-          return;
-        }
-        const target = controls.getTarget(new THREE.Vector3());
-        const position = controls.camera.position;
-        void patchProject({
-          freeCameraPosition: {
-            x: position.x,
-            y: position.y,
-            z: position.z,
-          },
-          freeCameraTarget: { x: target.x, y: target.y, z: target.z },
-        });
-      }}
+      onEnd={saveCamera}
       ref={controlsRef}
     />
   );
 }
 
 export function StageCanvas({
+  cameraTransition = false,
+  firstPerson = false,
   onFpsChange,
   showGrid = true,
   showLightBounds = false,
@@ -1501,6 +1698,8 @@ export function StageCanvas({
   showProjectedSurfaces = false,
   showVolumetricLight = false,
 }: {
+  cameraTransition?: boolean;
+  firstPerson?: boolean;
   onFpsChange: (fps: number) => void;
   showGrid?: boolean;
   showLightBounds?: boolean;
@@ -1516,8 +1715,11 @@ export function StageCanvas({
     return null;
   }
   const freeCameraPosition = workspace.project.freeCameraPosition;
+  const transitionCameras = workspace.sceneObjects.filter((object) => workspace.equipment.some((template) => template.id === object.equipmentTemplateId && template.category === "camera")).slice(0, 2);
+  const transitioning = cameraTransition && transitionCameras.length === 2;
   return (
     <Canvas
+      frameloop="never"
       camera={{
         position: [
           freeCameraPosition.x,
@@ -1528,27 +1730,30 @@ export function StageCanvas({
         near: STAGE_CAMERA_NEAR,
         far: STAGE_CAMERA_FAR,
       }}
-      dpr={[1, 1.5]}
+      dpr={1}
       gl={{ antialias: true, powerPreference: "high-performance" }}
       onCreated={({ gl }) => {
         gl.localClippingEnabled = true;
+        gl.shadowMap.autoUpdate = false;
+        gl.shadowMap.needsUpdate = true;
       }}
       onPointerMissed={() => selectObject(null)}
       shadows={STAGE_SHADOW_MAP}
     >
-      <color attach="background" args={["#070a12"]} />
+      <color attach="background" args={["#050505"]} />
       <ambientLight
         color={workspace.project.ambientColor}
         intensity={workspace.project.ambientIntensity}
       />
       <FrameRateMonitor onFpsChange={onFpsChange} />
+      <StageFrameBudget />
       <Suspense fallback={null}>
         <StageObjects
           blackout={isBlackout}
           equipment={workspace.equipment}
           media={workspace.media}
           models={workspace.models}
-          sceneObjects={workspace.sceneObjects}
+          sceneObjects={transitioning ? workspace.sceneObjects.filter((object) => !transitionCameras.some((camera) => camera.id === object.id)) : workspace.sceneObjects}
           showLightBounds={showLightBounds}
           showProjectionContour={showProjectionContour}
           showProjectorBounds={showProjectorBounds}
@@ -1563,18 +1768,21 @@ export function StageCanvas({
             workspace.project.stageWidth * 2,
             workspace.project.stageDepth * 2,
           ]}
-          cellColor="#263246"
+          cellColor="#252525"
           cellSize={0.5}
           fadeDistance={32}
-          sectionColor="#3e587a"
+          sectionColor="#424242"
           sectionSize={2}
         />
       ) : null}
-      <ActiveStageCamera
-        equipment={workspace.equipment}
-        sceneObjects={workspace.sceneObjects}
-      />
-      <PersistentFreeCamera />
+      {transitioning ? (
+        <TransitionStageCamera endpoints={transitionCameras} equipment={workspace.equipment} />
+      ) : (
+        <>
+          <ActiveStageCamera equipment={workspace.equipment} sceneObjects={workspace.sceneObjects} />
+          <PersistentFreeCamera firstPerson={firstPerson} />
+        </>
+      )}
     </Canvas>
   );
 }

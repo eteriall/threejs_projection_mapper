@@ -103,6 +103,37 @@ afterEach(() => {
   cleanup();
 });
 
+it("deletes the selected stage item with Backspace but preserves text editing", async () => {
+  const selectedWorkspace: Workspace = {
+    ...workspace,
+    sceneObjects: [{
+      id: 123, projectId: "project", name: "Test wall", objectType: "model",
+      modelAssetId: 1, equipmentTemplateId: null, visible: true,
+      position: { x: 0, y: 0, z: 0 }, rotation: { x: 0, y: 0, z: 0 },
+      scale: { x: 1, y: 1, z: 1 }, properties: {},
+    }],
+  };
+  vi.mocked(loadWorkspace).mockResolvedValue(selectedWorkspace);
+  render(<StudioEditor projectId="project" />);
+  await waitFor(() => expect(useStudioStore.getState().workspace).toBe(selectedWorkspace));
+  const originalRemove = useStudioStore.getState().removeSceneObject;
+  const remove = vi.fn().mockResolvedValue(undefined);
+  useStudioStore.setState({ selectedObjectId: 123, removeSceneObject: remove });
+  const input = document.createElement("input");
+  document.body.append(input);
+  try {
+    fireEvent.keyDown(input, { key: "Backspace" });
+    fireEvent.keyDown(window, { key: "Backspace", repeat: true });
+    fireEvent.keyDown(window, { key: "Backspace", metaKey: true });
+    expect(remove).not.toHaveBeenCalled();
+    fireEvent.keyDown(window, { key: "Backspace" });
+    expect(remove).toHaveBeenCalledExactlyOnceWith(123);
+  } finally {
+    input.remove();
+    useStudioStore.setState({ removeSceneObject: originalRemove, selectedObjectId: null });
+  }
+});
+
 it("shows centered studio navigation without instructional branding", async () => {
   vi.mocked(loadWorkspace).mockResolvedValue(workspace);
 
