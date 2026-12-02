@@ -1,5 +1,9 @@
 # Three.js Projection Mapper
 
+[![CI](https://github.com/eteriall/threejs_projection_mapper/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/eteriall/threejs_projection_mapper/actions/workflows/ci.yml)
+[![MIT license](https://img.shields.io/github/license/eteriall/threejs_projection_mapper)](LICENSE)
+[![Three.js](https://img.shields.io/badge/Three.js-000000?logo=threedotjs&logoColor=white)](https://threejs.org/)
+
 Three.js Projection Mapper is an open-source, browser-based projection-mapping studio. It combines
 a Next.js editor with a Django API for arranging projectors, lights, cameras,
 media, 3D models, and timeline clips in a shared stage workspace.
