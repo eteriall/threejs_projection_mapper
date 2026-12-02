@@ -1,10 +1,10 @@
-# Mapping
+# Three.js Projection Mapper
 
-Mapping is an open-source, browser-based projection-mapping studio. It combines
+Three.js Projection Mapper is an open-source, browser-based projection-mapping studio. It combines
 a Next.js editor with a Django API for arranging projectors, lights, cameras,
 media, 3D models, and timeline clips in a shared stage workspace.
 
-![Mapping projection studio demo](docs/assets/demo.gif)
+![Three.js Projection Mapper demo](docs/assets/demo.gif)
 
 ## Features
 

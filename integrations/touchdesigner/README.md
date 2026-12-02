@@ -61,7 +61,7 @@ NDI receive API: https://docs.ndi.video/all/developing-with-ndi/sdk/ndi-recv
 
 ## Legacy JPEG receiver
 
-The Mapping projectors can display the same live TouchDesigner output on this
+The Three.js Projection Mapper projectors can display the same live TouchDesigner output on this
 Mac. This uses a shared JPEG frame receiver at up to 30 fps, not an encoded
 WebRTC video stream. No camera, microphone, external signaling server, or screen
 capture is involved.
