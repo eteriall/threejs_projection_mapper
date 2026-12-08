@@ -3,6 +3,6 @@ django-unfold
 django-csp
 django-ninja
 gunicorn==23.0.0
-psycopg[binary]==3.2.13
+psycopg[binary]==3.3.9
 whitenoise==6.9.0
 yt-dlp[default]==2026.7.4
